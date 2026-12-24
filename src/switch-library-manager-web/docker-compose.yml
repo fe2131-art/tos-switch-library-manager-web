@@ -1,0 +1,165 @@
+# ============================================================
+# Switch Library Manager Web 2.0.58 for TOS 7 (#1081)
+# - Upstream: https://github.com/DeLFuS77/switch-library-manager-web
+#   (AGPL-3.0, see upstream-LICENSE.txt; GitHub API license
+#   AGPL-3.0, 46 stars, not archived, not a fork, default
+#   branch master, pushed 2026-12-24T09:36:27Z).
+#   The repo LICENSE covers the changes made in this fork;
+#   the fork bases (giwty / dtrunk90 / trembon) published no
+#   license, so their code stays under their authors'
+#   copyright (see upstream NOTICE.md, quoted in
+#   research/terramaster-apps-1081.md section 2).
+# - Image: delfus77/switch-library-manager-web:2.0.58 on
+#   Docker Hub. Measured via the Hub + registry APIs on
+#   2026-12-24: amd64 23,308,480 B
+#   sha256:91b2158f4e63c895181057e90636b676164b63495f5a8b6b0940947653c51bd5,
+#   arm64 18,788,897 B
+#   sha256:adcf79f696d25a064a25f1a3dce50b51502ce35d3f4be1525627a368f23c34e3;
+#   manifest index sha256:4988d9b41e3fe88b60932e52820ec23105562c2b3b26ed0f2a12d3536d10ca39.
+#   Tag last pushed 2026-12-23T19:32:53Z. The tag 2.0.58 is
+#   pinned; latest is prohibited. 2.2.0-beta.2 exists but is
+#   a beta, so the stable maximum 2.0.58 is used (it is also
+#   the latest GitHub release, published 2026-12-24,
+#   prerelease false: no DRIFT).
+# - License: AGPL-3.0 (upstream LICENSE, 34,524 B).
+# - Single container. Web UI on container port 3000, host
+#   port 19696. No web UI on any other port.
+# - Data: $SLM_DATA_DIR (/usr/local/share/switch-library-
+#   manager-web) holds settings.json, the library database,
+#   covers, thumbnails and the user's own prod.keys. It
+#   lives under the app data folder.
+# - Library: /mnt/roms is the games folder (NSP, NSZ, XCI,
+#   XCZ, split files). It is mapped to a roms folder under
+#   the app data folder: the user puts their own game
+#   backups there with the TOS File Manager. A second
+#   library folder (/mnt/roms2, upstream-optional) is NOT
+#   mapped: one library folder is enough for the review,
+#   and a second mapping would need a second share folder.
+#   The library folder must be writable by uid 1000 for
+#   organize / compress; read-only still browses.
+# - Non-root: the stock entrypoint already supports a
+#   non-root user (docker-entrypoint.sh: when id -u != 0 it
+#   skips the chown + su-exec and runs the server directly
+#   as the current user; PUID/PGID + su-exec only apply
+#   when started as root). The image Env already sets
+#   PUID=1000 PGID=1000. So the normal path is user
+#   1000:1000 + stock docker-entrypoint.sh. The inline
+#   wrapper below only adds one thing the stock entrypoint
+#   cannot do: a D18 live-dir fallback when the data folder
+#   is not writable (review lab creates appdata root-owned).
+#   The fallback only redirects SLM_DATA_DIR (main.go reads
+#   it from the environment, line 43); it does NOT
+#   re-implement any config generation, unlike the GOFF -3
+#   wrapper whose F8 recurrence is still unexplained (see
+#   research section 4 and 8: the fallback design itself is
+#   flagged for a re-check before submission).
+# - Secrets (F10): no literal secret is baked into this
+#   file. prod.keys is the user's own file, optional, never
+#   included. SLM_IGDB_CLIENT_ID / SLM_IGDB_CLIENT_SECRET
+#   (the user's own Twitch app, for times to beat) and
+#   SLM_AUTH_USERNAME / SLM_AUTH_PASSWORD are upstream-
+#   optional and are NOT set here.
+# - Ports (F8): a single TCP port is published, 19696 ->
+#   3000. The image also EXPOSEs 8465/udp, but that port is
+#   only the discovery channel CyberFoil / Sphaira use to
+#   find the library while "Install over the network" is on
+#   (web/netdiscover.go). The feature is OFF by default, the
+#   README says to remove the mapping if another app uses
+#   UDP 8465, and the WebUI works fully without it, so it
+#   is deliberately NOT published. No UDP mapping at all.
+# - External connections (C8, verified against source):
+#   update check GETs api.github.com/releases/latest once
+#   a day (default ON, CheckForUpdates=true in
+#   settings/settings.go line 524; turn it off in
+#   Settings); the cheat list is downloaded from
+#   switch-cheats-db at most once a day (can be turned off
+#   in Settings); times to beat come from IGDB only with
+#   the user's own Twitch app key; notifications go only
+#   to a destination the user configures (Discord,
+#   Telegram, ntfy, Gotify, Pushover, email, webhook).
+#   No telemetry. The app itself never downloads games.
+# - Auth (S4): user accounts with administrator and
+#   read-only roles. No access from outside the local
+#   network until an administrator exists; the first admin
+#   is created with a one-time SETUP CODE printed in the
+#   container log (it works once and changes every start).
+# - /tmp is intentionally NOT bind-mounted: the image's own
+#   /tmp stays writable for the live-dir fallback even if a
+#   TOS /tmp volume were root-owned in the review lab.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: delfus77/switch-library-manager-web:2.0.58
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - TZ=UTC
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/usr/local/share/switch-library-manager-web
+      - /Volume1/DockerAppData/__APP_ID__/roms:/mnt/roms
+    ports:
+      - "19696:3000"
+    # Inline entrypoint (boot-checked runtime text, see
+    # research/terramaster-apps-1081.md section 4).
+    # Runs as uid 1000. It only probes whether the data
+    # folder is writable and, only when it is not (D18:
+    # review lab creates appdata root-owned), redirects
+    # SLM_DATA_DIR to a live dir under /tmp and takes in
+    # readable existing files first. In both cases it then
+    # hands over to the stock docker-entrypoint.sh, which
+    # as a non-root user skips the chown + su-exec and runs
+    # the server directly. No config is generated here.
+    # In this block, $$ is a literal dollar (TOS interpolation).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        #!/bin/sh
+        # Switch Library Manager Web 2.0.58 inline entrypoint.
+        set -eu
+        DATA_DIR="${SLM_DATA_DIR:-/usr/local/share/switch-library-manager-web}"
+        export HOME="$DATA_DIR"
+        # DATA_DIR probe: the review lab creates appdata
+        # root-owned (D18 pattern), so fall back to a live dir
+        # under /tmp when the data folder is not writable. On
+        # a normal install the app data folder is used.
+        if touch "$DATA_DIR/.wprobe" 2>/dev/null; then
+          rm -f "$DATA_DIR/.wprobe"
+        else
+          LIVE_DIR=/tmp/slmw-live
+          mkdir -p "$LIVE_DIR"
+          # Take in readable existing data first, so an
+          # upgrade keeps its settings, database and keys.
+          # cp -a copies the source dir mode too, so re-add
+          # write permission right after (HabitTrove trap: a
+          # 555 source would make the live dir read-only).
+          cp -a "$DATA_DIR/." "$LIVE_DIR/" 2>/dev/null || true
+          chmod -R u+w "$LIVE_DIR"
+          export SLM_DATA_DIR="$LIVE_DIR"
+          export HOME="$LIVE_DIR"
+          echo "[slmw] data folder $DATA_DIR is not writable as uid $(id -u); using live dir $LIVE_DIR (data here is lost when the container is recreated)" >&2
+        fi
+        # Hand over to the stock entrypoint, which as a
+        # non-root user runs the server directly as uid 1000.
+        exec docker-entrypoint.sh switch-library-manager-web
+    # Healthcheck: use the image's own probe script, the
+    # same command as the image HEALTHCHECK (30s / 5s /
+    # start-period 2m / retries 3). It reads the port from
+    # settings.json (3000 when unset) and GETs /healthz,
+    # which answers without authentication.
+    healthcheck:
+      test: ["CMD", "docker-healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+
+x-app-meta:
+  web:
+    port: 19696
+    protocol: http
